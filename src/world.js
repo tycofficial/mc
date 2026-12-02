@@ -17,7 +17,8 @@ for(const f of FACES)f.ao=f.v.map(v=>{
   a[aa]+=sa;b[bb]+=sb;c[aa]+=sa;c[bb]+=sb;return [a,b,c];
 });
 const keyOf=(cx,cz)=>`${cx},${cz}`;
-const opaque=id=>!!BLOCKS[id]?.solid && !BLOCKS[id]?.transparent;
+const opaqueBlocks = Uint8Array.from(BLOCKS, block => block.solid && !block.transparent);
+const opaque = id => opaqueBlocks[id];
 const meshBuffer=()=>({p:[],n:[],uv:[],c:[],i:[]});
 function geometryFor(b){
   if(!b.p.length)return null;
@@ -119,12 +120,14 @@ export class World {
   }
   _build(chunk){
     const solid=meshBuffer(),water=meshBuffer(),glow=meshBuffer(),ox=chunk.cx*16,oz=chunk.cz*16;
-    const neighbors=new Map([[keyOf(0,0),chunk]]);
+    // Face and ambient-occlusion samples reach at most one neighboring chunk.
+    const neighbors = new Array(9);
     const sample=(x,y,z)=>{
       if(y<0)return B.BEDROCK;if(y>=WORLD_HEIGHT)return B.AIR;
       if(x>=0&&x<16&&z>=0&&z<16)return chunk.data[indexOf(x,y,z)];
-      const dx=Math.floor(x/16),dz=Math.floor(z/16),key=keyOf(dx,dz);
-      let c=neighbors.get(key);if(!c){c=this._chunk(chunk.cx+dx,chunk.cz+dz);neighbors.set(key,c);}
+      const dx = Math.floor(x / 16), dz = Math.floor(z / 16);
+      const slot = (dz + 1) * 3 + dx + 1;
+      const c = neighbors[slot] ??= this._chunk(chunk.cx + dx, chunk.cz + dz);
       return c.data[indexOf(x-dx*16,y,z-dz*16)];
     };
     let faceCount=0;
@@ -138,7 +141,14 @@ export class World {
       faceCount++;
     };
     for(let y=0;y<WORLD_HEIGHT;y++)for(let z=0;z<16;z++)for(let x=0;x<16;x++){
-      const id=chunk.data[indexOf(x,y,z)];if(!id)continue;
+      const index = indexOf(x, y, z);
+      const data = chunk.data, id = data[index];
+      if (!id) continue;
+      // Interior blocks surrounded by opaque voxels contribute no faces.
+      if (x > 0 && x < 15 && z > 0 && z < 15 && y > 0 && y + 1 < WORLD_HEIGHT &&
+          !BLOCKS[id].cross && opaque(data[index - 1]) && opaque(data[index + 1]) &&
+          opaque(data[index - 16]) && opaque(data[index + 16]) &&
+          opaque(data[index - 256]) && opaque(data[index + 256])) continue;
       const block=BLOCKS[id],depth=Math.max(.38,1-Math.max(0,chunk.heights[x+z*16]-y-2)*.07);
       if(block.cross){
         const target=block.emissive?glow:solid,shade=block.emissive?1:depth*.92;
